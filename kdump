@@ -67,13 +67,24 @@ systemd_boot_setup_params() {
     sdboot-manage gen
 }
 
+limine_param='KERNEL_CMDLINE[default]+="crashkernel=256M"'
+
 limine_setup_params() {
     if ! command -v limine-update 2>/dev/null; then
         die "limine-entry-tool is not installed. Please set crashkernel=256M manually."
     fi
 
-    echo "Limie bootloader detected"
-    echo 'KERNEL_CMDLINE[default]+="crashkernel=256M"' > /etc/limine-entry-tool.d/10-kdump.conf
+    echo "Limine bootloader detected"
+
+    # The first KERNEL_CMDLINE makes limine-entry-tool ignore /proc/cmdline and
+    # /etc/kernel/cmdline, so never add the only one: it would drop root=.
+    if ! grep -q '^KERNEL_CMDLINE\[default\]' /etc/default/limine 2>/dev/null; then
+        die "KERNEL_CMDLINE is not set in /etc/default/limine. Please set crashkernel=256M manually."
+    fi
+
+    if ! grep -qxF "$limine_param" /etc/default/limine; then
+        sed -i "\$a $limine_param" /etc/default/limine
+    fi
     limine-update
 }
 
@@ -119,6 +130,11 @@ cleanup_files() {
 
     if [ -e /etc/limine-entry-tool.d/10-kdump.conf ]; then
         rm /etc/limine-entry-tool.d/10-kdump.conf && echo "Config for Limine has been removed"
+    fi
+
+    if grep -qxF "$limine_param" /etc/default/limine 2>/dev/null; then
+        sed -i '/^KERNEL_CMDLINE\[default\]+="crashkernel=256M"$/d' /etc/default/limine \
+            && echo "crashkernel parameter in Limine config has been removed"
     fi
 }
 
