@@ -64,7 +64,7 @@ systemd_boot_setup_params() {
     echo "systemd-boot bootloader detected"
     echo 'LINUX_OPTIONS+=" crashkernel=256M"' > /etc/sdboot-manage.conf.d/10-kdump.conf
 
-    sdboot-manage update
+    sdboot-manage gen
 }
 
 limine_setup_params() {
