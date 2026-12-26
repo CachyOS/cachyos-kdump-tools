@@ -28,16 +28,19 @@ fi
 
 grub_setup_params() {
     if [ ! -e /boot/grub/grub.cfg ]; then
-        die "GRUB doesn't seem to be installed? Please set crashkernel=128M manually."
+        die "GRUB doesn't seem to be installed? Please set crashkernel=256M manually."
     fi
 
     echo "Setting up kernel parameters for GRUB..."
 
     grub_cmdline="GRUB_CMDLINE_LINUX_DEFAULT"
-    echo "$grub_cmdline=\"\$$grub_cmdline crashkernel=256M\"" >/etc/grub.d/00-kdump
-    chmod +x /etc/grub.d/00-kdump
+    mkdir -p /etc/default/grub.d
+    echo "$grub_cmdline=\"\$$grub_cmdline crashkernel=256M\"" >/etc/default/grub.d/10-kdump.cfg
 
-    if grub-mkconfig -o /boot/grub/grub.cfg 1>/dev/null; then
+    # Was used by older versions, but had no effect
+    rm -f /etc/grub.d/00-kdump
+
+    if ! grub-mkconfig -o /boot/grub/grub.cfg 1>/dev/null; then
         die "Failed to update grub config"
     fi
 }
@@ -50,7 +53,7 @@ rebind_setup_params() {
     echo "rEFInd bootloader detected"
 
     # Ugly way to do it, but should work...
-    sed -i "0,/\"$/{s// crashkernel=128M\"/}" /boot/refind_linux.conf
+    sed -i "0,/\"$/{s// crashkernel=256M\"/}" /boot/refind_linux.conf
 }
 
 systemd_boot_setup_params() {
@@ -61,16 +64,27 @@ systemd_boot_setup_params() {
     echo "systemd-boot bootloader detected"
     echo 'LINUX_OPTIONS+=" crashkernel=256M"' > /etc/sdboot-manage.conf.d/10-kdump.conf
 
-    sdboot-manage update
+    sdboot-manage gen
 }
+
+limine_param='KERNEL_CMDLINE[default]+="crashkernel=256M"'
 
 limine_setup_params() {
     if ! command -v limine-update 2>/dev/null; then
         die "limine-entry-tool is not installed. Please set crashkernel=256M manually."
     fi
 
-    echo "Limie bootloader detected"
-    echo 'KERNEL_CMDLINE[default]+="crashkernel=256M"' > /etc/limine-entry-tool.d/10-kdump.conf
+    echo "Limine bootloader detected"
+
+    # The first KERNEL_CMDLINE makes limine-entry-tool ignore /proc/cmdline and
+    # /etc/kernel/cmdline, so never add the only one: it would drop root=.
+    if ! grep -q '^KERNEL_CMDLINE\[default\]' /etc/default/limine 2>/dev/null; then
+        die "KERNEL_CMDLINE is not set in /etc/default/limine. Please set crashkernel=256M manually."
+    fi
+
+    if ! grep -qxF "$limine_param" /etc/default/limine; then
+        sed -i "\$a $limine_param" /etc/default/limine
+    fi
     limine-update
 }
 
@@ -101,8 +115,9 @@ try_to_detect_bootloader() {
 }
 
 cleanup_files() {
-    if [ -e /etc/grub.d/00-kdump ]; then
-        rm /etc/grub.d/00-kdump && echo "Config for GRUB has been removed"
+    rm -f /etc/grub.d/00-kdump
+    if [ -e /etc/default/grub.d/10-kdump.cfg ]; then
+        rm /etc/default/grub.d/10-kdump.cfg && echo "Config for GRUB has been removed"
     fi
 
     if [ -e /etc/sdboot-manage.conf.d/10-kdump.conf ]; then
@@ -110,11 +125,16 @@ cleanup_files() {
     fi
 
     if [ -e /boot/refind_linux.conf ]; then
-        sed -i "s/crashkernel=256M//" /boot/refind_linux.conf && echo "crashkernel paramater in rEFInd config has been removed"
+        sed -i "s/ crashkernel=\(128\|256\)M//" /boot/refind_linux.conf && echo "crashkernel paramater in rEFInd config has been removed"
     fi
 
     if [ -e /etc/limine-entry-tool.d/10-kdump.conf ]; then
         rm /etc/limine-entry-tool.d/10-kdump.conf && echo "Config for Limine has been removed"
+    fi
+
+    if grep -qxF "$limine_param" /etc/default/limine 2>/dev/null; then
+        sed -i '/^KERNEL_CMDLINE\[default\]+="crashkernel=256M"$/d' /etc/default/limine \
+            && echo "crashkernel parameter in Limine config has been removed"
     fi
 }
 
@@ -123,7 +143,7 @@ load_kexec() {
 
     if [ ! "$crashkernel" -gt 0 ]; then
         echo "The crashkernel parameter is not set." >&2
-        echo "Please run kdump setup or add crashkernel=128M parameter manually." >&2
+        echo "Please run kdump setup or add crashkernel=256M parameter manually." >&2
         exit 1
     fi
 
